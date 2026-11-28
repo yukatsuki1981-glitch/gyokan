@@ -12,6 +12,7 @@ import {
   acceptHouseholdInvite,
   checkHouseholdInvite,
   clearPendingInvite,
+  fetchInviteHasMultipleMembers,
   fetchMyDisplayName,
   householdErrorMessage,
   saveMyDisplayName,
@@ -58,6 +59,9 @@ export default function InvitePage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [status, setStatus] = useState<InviteCheckStatus | null>(null);
   const [myEventCount, setMyEventCount] = useState(0);
+  // The inviting household already has 2 or more members (then all its
+  // shared events are seen on joining). False when unknown.
+  const [joinsSharingGroup, setJoinsSharingGroup] = useState(false);
   const [displayName, setDisplayName] = useState("");
   // My saved display name: undefined while loading, null when not set yet
   // (then a name must be entered before joining).
@@ -98,12 +102,22 @@ export default function InvitePage() {
     (async () => {
       const supabase = createClient();
       try {
-        const result = await checkHouseholdInvite(supabase, token);
+        // Asked together with the check, so the join screen shows the right
+        // text from the start ("確認しています…" until both are back). Any
+        // failure (or a database without the function) keeps the usual text.
+        const [result, hasMultiple] = await Promise.all([
+          checkHouseholdInvite(supabase, token),
+          fetchInviteHasMultipleMembers(supabase, token).catch((err: unknown) => {
+            console.error("[invite] invite_household_has_multiple_members:", err);
+            return false;
+          }),
+        ]);
         if (cancelled) return;
         // The invite is on screen now — no need to bring the user back to it.
         clearPendingInvite();
         setStatus(result.status);
         setMyEventCount(result.myEventCount);
+        setJoinsSharingGroup(hasMultiple);
         if (result.status === "ok") {
           const name = (await fetchMyDisplayName(supabase, userId))?.trim() || null;
           if (!cancelled) setSavedName(name);
@@ -190,7 +204,9 @@ export default function InvitePage() {
     <Card>
       <h1 className="mb-2 text-[17px] font-semibold text-gray-900">予定の共有に参加</h1>
       <p className="mb-4 text-[13px] leading-relaxed text-gray-500">
-        参加したあとに作る予定は、メンバーと一緒に見て、追加・編集できます。タスクは共有されません。参加する前の予定は、あなたも、招待した人も、お互いに見えません。
+        {joinsSharingGroup
+          ? "参加すると、グループで共有している予定が、すべて見えます。参加したあとに作る予定は、メンバーと一緒に見て、追加・編集できます。タスクは共有されません。参加する前のあなたの予定は、すべて「自分だけ」になります。"
+          : "参加したあとに作る予定は、メンバーと一緒に見て、追加・編集できます。タスクは共有されません。参加する前の予定は、あなたも、招待した人も、お互いに見えません。"}
       </p>
       {/* Joining doesn't share my existing events: they all become 自分だけ. */}
       {myEventCount > 0 && (

@@ -271,6 +271,18 @@ export async function checkHouseholdInvite(
 }
 
 /**
+ * Whether the inviting household already has 2 or more members (migration
+ * 20261201_invite_group_size.sql) — then joining shows every event shared so
+ * far. False for an invite that isn't usable. Throws on any error (e.g. the
+ * function doesn't exist yet); the caller treats that as false.
+ */
+export async function fetchInviteHasMultipleMembers(supabase: SupabaseClient, token: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc("invite_household_has_multiple_members", { p_token: token });
+  if (error) throw error;
+  return data === true;
+}
+
+/**
  * Joins the inviting household WITHOUT sharing my existing events: in the same
  * call, all my private-mode events become 自分だけ (migration
  * 20261123_join_no_share.sql). A database without that migration refuses
