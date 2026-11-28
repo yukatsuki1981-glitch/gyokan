@@ -31,7 +31,7 @@ r(no, check_name, expected, actual) as (
   select 1, 'arguments -> result', 'p_token text -> boolean',
     (select pg_get_function_identity_arguments(fid) || ' -> ' || pg_get_function_result(fid) from f where name = 'new')
   union all select 2, 'security definer / search_path / stable', 'true / search_path=public / s',
-    (select p.prosecdef::text || ' / ' || array_to_string(p.proconfig, ',') || ' / ' || p.provolatile
+    (select p.prosecdef::text || ' / ' || array_to_string(p.proconfig, ',') || ' / ' || p.provolatile::text
        from f join pg_proc p on p.oid = f.fid where f.name = 'new')
   union all select 3, 'execute (anon / authenticated / public): new function', 'false / true / false',
     (select txt from rights where name = 'new')
