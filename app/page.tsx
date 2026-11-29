@@ -101,6 +101,7 @@ import {
   writeDisplaySettings,
 } from "@/lib/gyokan/display-settings";
 import { EVENT_COLOR_PALETTE } from "@/lib/gyokan/event-colors";
+import { usePushNotifications, type PushStatus } from "@/lib/push/client";
 import { insertIntoVisible, moveWithinVisible, reorderWithinVisible } from "@/lib/gyokan/reorder";
 import {
   layoutWeekBands,
@@ -6591,6 +6592,187 @@ function RemoveMemberConfirmSheet({
   );
 }
 
+const PUSH_STATUS_LABELS: Record<PushStatus, string> = {
+  checking: "確認しています…",
+  unsupported: "この端末では使えません",
+  ios_needs_home_screen: "ホーム画面に追加が必要です",
+  not_configured: "準備中",
+  default: "オフ",
+  denied: "許可されていません",
+  granted_off: "オフ",
+  on: "オン",
+};
+
+const PUSH_ABOUT =
+  "毎朝「今日の予定」を、前の日の夜に「明日の予定」を、まとめて通知でお知らせします。予定が無い日は、届きません。";
+
+const PUSH_STATUS_NOTES: Record<PushStatus, string | null> = {
+  checking: null,
+  unsupported:
+    "このブラウザでは、通知を受け取れません。通知に対応したブラウザ(Chrome、Edge など)や、ホーム画面に追加した行間で開いてください。",
+  ios_needs_home_screen:
+    "iPhone・iPad では、行間を「ホーム画面に追加」して、そこから開くと、通知を受け取れます。Safari の共有ボタン(四角と上向きの矢印)から、「ホーム画面に追加」を選んでください。",
+  not_configured: "通知の準備をしています。もうしばらくお待ちください。",
+  default: PUSH_ABOUT,
+  denied:
+    "この端末で、行間の通知が許可されていません。端末やブラウザの設定で、通知を許可してから、もう一度この画面を開いてください。",
+  granted_off: PUSH_ABOUT,
+  on: "この端末で、予定のまとめを受け取っています。予定が無い日は、届きません。",
+};
+
+function SettingsActionRow({
+  label,
+  onClick,
+  disabled,
+  destructive = false,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  destructive?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={`flex w-full items-center px-4 py-2.5 text-left text-[13px] font-medium transition-colors hover:bg-black/[0.02] active:bg-black/[0.04] disabled:opacity-40 ${
+        destructive ? "text-red-500" : "text-[var(--gyokan-accent2)]"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function SettingsTimeRow({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="flex items-center justify-between gap-2 px-4 py-2">
+      <span className="truncate text-[13px] text-[var(--gyokan-text)]">{label}</span>
+      {/* 16px: iPhone zooms the page into a smaller input on focus. */}
+      <input
+        type="time"
+        value={value}
+        onChange={(e) => {
+          if (/^\d{2}:\d{2}$/.test(e.target.value)) onChange(e.target.value);
+        }}
+        className="shrink-0 rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[16px] text-[var(--gyokan-text)] outline-none focus:border-[var(--gyokan-accent2)]"
+      />
+    </label>
+  );
+}
+
+// 設定 › 通知: Web Push of the morning / evening summaries of events
+// (lib/push/client.ts, public/sw.js, app/api/push/).
+function NotificationSettingsSection({ push }: { push: ReturnType<typeof usePushNotifications> }) {
+  const { status, prefs, busy, message, enable, disable, sendTest, updatePrefs } = push;
+  const canTurnOn = status === "default" || status === "granted_off";
+  const note = PUSH_STATUS_NOTES[status];
+  return (
+    <>
+      <SettingsGroupTitle>通知</SettingsGroupTitle>
+      <SettingsCard>
+        <SettingsRow label="予定のまとめの通知" value={PUSH_STATUS_LABELS[status]} />
+        {canTurnOn && (
+          <>
+            <SettingsDivider />
+            <SettingsActionRow
+              label={busy ? "準備しています…" : "通知を受け取る"}
+              onClick={() => void enable()}
+              disabled={busy}
+            />
+          </>
+        )}
+        {status === "on" && (
+          <>
+            <SettingsDivider />
+            <SettingsActionRow label="テスト通知を送る" onClick={() => void sendTest()} disabled={busy} />
+            <SettingsDivider />
+            <SettingsActionRow
+              label="この端末の通知をやめる"
+              onClick={() => void disable()}
+              disabled={busy}
+              destructive
+            />
+          </>
+        )}
+      </SettingsCard>
+      {note && <p className="-mt-2 px-1 text-[12px] leading-relaxed text-gray-400">{note}</p>}
+      {message && (
+        <p
+          role={message.tone === "error" ? "alert" : "status"}
+          className={`-mt-2 rounded-xl px-4 py-3 text-[12px] ${
+            message.tone === "error" ? "bg-red-50 text-red-600" : "bg-black/[0.03] text-gray-600"
+          }`}
+        >
+          {message.text}
+        </p>
+      )}
+
+      {prefs !== null && prefs !== "missing" && prefs !== "error" && (
+        <>
+          <SettingsSectionHeading>通知する内容</SettingsSectionHeading>
+            <SettingsCard>
+              <SettingsToggleRow
+                label="朝の通知(今日の予定)"
+                checked={prefs.morningEnabled}
+                onChange={(value) => updatePrefs({ ...prefs, morningEnabled: value })}
+              />
+              {prefs.morningEnabled && (
+                <>
+                  <SettingsDivider />
+                  <SettingsTimeRow
+                    label="朝の通知の時刻"
+                    value={prefs.morningTime}
+                    onChange={(value) => updatePrefs({ ...prefs, morningTime: value }, { debounce: true })}
+                  />
+                </>
+              )}
+              <SettingsDivider />
+              <SettingsToggleRow
+                label="夜の通知(明日の予定)"
+                checked={prefs.eveningEnabled}
+                onChange={(value) => updatePrefs({ ...prefs, eveningEnabled: value })}
+              />
+              {prefs.eveningEnabled && (
+                <>
+                  <SettingsDivider />
+                  <SettingsTimeRow
+                    label="夜の通知の時刻"
+                    value={prefs.eveningTime}
+                    onChange={(value) => updatePrefs({ ...prefs, eveningTime: value }, { debounce: true })}
+                  />
+                </>
+              )}
+              <SettingsDivider />
+              <SettingsToggleRow
+                label="予定のタイトルを表示する"
+                checked={prefs.includeTitles}
+                onChange={(value) => updatePrefs({ ...prefs, includeTitles: value })}
+              />
+            </SettingsCard>
+          <p className="-mt-2 px-1 text-[12px] leading-relaxed text-gray-400">
+            この設定は、通知を受け取るすべての端末で同じです。タイトルを表示しないときは、「予定が◯件あります」とだけ届きます。通知は、ロック画面にも表示されることがあります。
+          </p>
+        </>
+      )}
+      {prefs === "error" && (
+        <p role="alert" className="-mt-2 rounded-xl bg-red-50 px-4 py-3 text-[12px] text-red-600">
+          通知の設定を読み込めませんでした。
+        </p>
+      )}
+    </>
+  );
+}
+
 function AppSettingsPanel({
   userId,
   userEmail,
@@ -6622,6 +6804,15 @@ function AppSettingsPanel({
   userId: string;
 }) {
   const household = useHousehold(userId);
+  const push = usePushNotifications(userId);
+  // Logging out stops this device's notifications first (so the next person
+  // signing in here doesn't get mine) — but never holds up the logout.
+  const signOutStoppingPush = async () => {
+    if (push.status === "on") {
+      await Promise.race([push.disable({ quiet: true }), new Promise((resolve) => setTimeout(resolve, 2000))]);
+    }
+    onSignOut();
+  };
   const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<HouseholdInvite | null>(null);
@@ -6992,10 +7183,7 @@ function AppSettingsPanel({
         </p>
       )}
 
-      <SettingsGroupTitle>通知</SettingsGroupTitle>
-      <SettingsCard>
-        <SettingsRow label="通知" value="オン" />
-      </SettingsCard>
+      <NotificationSettingsSection push={push} />
 
       <SettingsGroupTitle>データ</SettingsGroupTitle>
       <SettingsCard>
@@ -7126,7 +7314,7 @@ function AppSettingsPanel({
       <LogoutConfirmSheet
         open={logoutConfirmOpen}
         onClose={() => setLogoutConfirmOpen(false)}
-        onConfirm={onSignOut}
+        onConfirm={() => void signOutStoppingPush()}
       />
     </section>
   );
