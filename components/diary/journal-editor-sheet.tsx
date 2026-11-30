@@ -9,8 +9,15 @@ import {
   serializeJournalEntry,
   type JournalEntry,
 } from "@/lib/gyokan/journal-entry";
+import { queuePendingDailyDiary } from "@/lib/gyokan/local-cache";
 import type { AppDailyDiary } from "@/lib/gyokan/types";
 import "./diary-journal.css";
+
+/** Body text is saved this long after the last change. */
+const SAVE_DEBOUNCE_MS = 1000;
+/** A failed save is tried again after this, doubling up to RETRY_MAX_MS. */
+const RETRY_FIRST_MS = 3000;
+const RETRY_MAX_MS = 60000;
 
 export function JournalEditorSheet({
   date,
@@ -26,33 +33,165 @@ export function JournalEditorSheet({
   const serverEntry = getDiaryEntryForDate(diaries, date);
   const [entry, setEntry] = useState<JournalEntry>(serverEntry);
   const [saving, setSaving] = useState(false);
+  // What the server has for this date (serialized). A save is needed only
+  // when the entry differs from it.
   const baselineRef = useRef(serializeJournalEntry(serverEntry));
   const fileRef = useRef<HTMLInputElement>(null);
   const diariesRef = useRef(diaries);
   useEffect(() => { diariesRef.current = diaries; }, [diaries]);
 
+  // Latest values for the save loop (it outlives renders).
+  const entryRef = useRef(entry);
+  const dateRef = useRef(date);
+  const onSaveRef = useRef(onSave);
+  useEffect(() => { entryRef.current = entry; }, [entry]);
+  useEffect(() => { dateRef.current = date; }, [date]);
+  useEffect(() => { onSaveRef.current = onSave; }, [onSave]);
+
+  // Opening another date starts from what is saved for it. Later reloads of
+  // the list don't touch the entry being written (diariesRef, e458b25).
   useEffect(() => {
     const next = getDiaryEntryForDate(diariesRef.current, date);
+    entryRef.current = next;
     setEntry(next);
     baselineRef.current = serializeJournalEntry(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date]);
 
-  const flush = useCallback(async () => {
-    const serialized = serializeJournalEntry(entry);
-    if (serialized === baselineRef.current) return;
-    setSaving(true);
-    const ok = await onSave(date, entry);
-    if (ok) baselineRef.current = serialized;
-    setSaving(false);
-  }, [date, entry, onSave]);
+  // ── saving ──
+  // One save at a time. A save always sends the latest entry; when the
+  // entry changed while a save was running, the loop saves again right
+  // after it, so an older text can never be saved after a newer one.
+  // A failed save keeps the text and is tried again later.
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryDelayRef = useRef(RETRY_FIRST_MS);
+  const runningRef = useRef<Promise<boolean> | null>(null);
+  const lastSaveFailedRef = useRef(false);
+  const mountedRef = useRef(true);
+  // The retry timer calls the save through this (the save can't name itself).
+  const retrySaveRef = useRef<() => void>(() => undefined);
+
+  const runSave = useCallback((): Promise<boolean> => {
+    if (runningRef.current) return runningRef.current;
+    const run = (async () => {
+      let ok = true;
+      try {
+        for (;;) {
+          const current = entryRef.current;
+          const saveDate = dateRef.current;
+          const serialized = serializeJournalEntry(current);
+          if (serialized === baselineRef.current) break;
+          setSaving(true);
+          ok = await onSaveRef.current(saveDate, current).catch(() => false);
+          if (!ok) break;
+          // Only the date this save was for (the sheet could have moved on).
+          if (dateRef.current === saveDate) baselineRef.current = serialized;
+        }
+      } finally {
+        runningRef.current = null;
+        setSaving(false);
+      }
+      lastSaveFailedRef.current = !ok;
+      if (ok) {
+        retryDelayRef.current = RETRY_FIRST_MS;
+      } else if (!retryTimerRef.current && mountedRef.current) {
+        // Try again later; the entry stays as it is on screen.
+        const delay = retryDelayRef.current;
+        retryDelayRef.current = Math.min(delay * 2, RETRY_MAX_MS);
+        retryTimerRef.current = setTimeout(() => {
+          retryTimerRef.current = null;
+          retrySaveRef.current();
+        }, delay);
+      }
+      return ok;
+    })();
+    runningRef.current = run;
+    return run;
+  }, []);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void flush();
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [entry, flush]);
+    retrySaveRef.current = () => void runSave();
+  }, [runSave]);
+
+  /** Saves now (no waiting): closing, leaving the text box, the app going to the background. */
+  const saveNow = useCallback((): Promise<boolean> => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    // A save already running picks up the latest entry when it loops.
+    return runSave();
+  }, [runSave]);
+
+  // Body text: about 1 second after the last change. Anything else (photos;
+  // weather and mood of an old entry) is saved right away, as before.
+  const lastEntryRef = useRef(entry);
+  useEffect(() => {
+    const previous = lastEntryRef.current;
+    lastEntryRef.current = entry;
+    if (serializeJournalEntry(entry) === baselineRef.current) return;
+    const onlyTextChanged =
+      previous.photos === entry.photos &&
+      previous.weather === entry.weather &&
+      previous.moodEmoji === entry.moodEmoji &&
+      previous.moodLabel === entry.moodLabel;
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(
+      () => {
+        debounceTimerRef.current = null;
+        void runSave();
+      },
+      onlyTextChanged ? SAVE_DEBOUNCE_MS : 0,
+    );
+  }, [entry, runSave]);
+
+  // The app going to the background (iPhone: home screen, app switcher,
+  // locking) — save at once. Back online — retry a failed save.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") void saveNow();
+    };
+    const onPageHide = () => void saveNow();
+    const onOnline = () => {
+      if (lastSaveFailedRef.current) void saveNow();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [saveNow]);
+
+  // Closing in any way (incl. Escape) saves what is left. If that save
+  // fails, the diary (already updated in the app's list by onSave) is put in
+  // the device's queue of unsent diaries, sent at the next start.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      void saveNow().then((ok) => {
+        if (ok) return;
+        const saveDate = dateRef.current;
+        const row = diariesRef.current
+          .filter((d) => d.date === saveDate)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+        if (row && row.body === serializeJournalEntry(entryRef.current)) queuePendingDailyDiary(row);
+      });
+    };
+  }, [saveNow]);
+
+  const closeSheet = () => {
+    void saveNow().then(onClose);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -61,12 +200,6 @@ export function JournalEditorSheet({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
-
-  useEffect(() => {
-    return () => {
-      void flush();
-    };
-  }, [flush]);
 
   const handlePhotos = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -89,7 +222,7 @@ export function JournalEditorSheet({
         className="absolute inset-0 bg-black/30 backdrop-blur-[2px]"
         aria-label="閉じる"
         onClick={() => {
-          void flush().then(onClose);
+          closeSheet();
         }}
       />
       <div
@@ -107,7 +240,7 @@ export function JournalEditorSheet({
           </div>
           <button
             type="button"
-            onClick={() => void flush().then(onClose)}
+            onClick={closeSheet}
             className="rounded-xl p-2 text-[#8a7a68] hover:bg-black/[0.04]"
             aria-label="閉じる"
           >
@@ -133,6 +266,7 @@ export function JournalEditorSheet({
                 const text = e.target.value;
                 setEntry((prev) => ({ ...prev, text }));
               }}
+              onBlur={() => void saveNow()}
               rows={8}
               placeholder="今日のことを書いてみましょう…"
               className="journal-body-text w-full resize-none rounded-xl border border-black/[0.06] bg-white/70 px-3 py-2.5 outline-none focus:border-[#c4a882] focus:ring-2 focus:ring-[#e8dcc8]"
@@ -196,7 +330,7 @@ export function JournalEditorSheet({
         <footer className="shrink-0 border-t border-black/[0.06] px-4 py-3">
           <button
             type="button"
-            onClick={() => void flush().then(onClose)}
+            onClick={closeSheet}
             className="w-full rounded-xl bg-[#8a7058] py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#7a6048]"
           >
             {isJournalEntryEmpty(entry) ? "下書きを閉じる" : "保存して閉じる"}
