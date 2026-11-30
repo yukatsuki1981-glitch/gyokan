@@ -30,7 +30,6 @@ export function JournalEditorSheet({
   const [saving, setSaving] = useState(false);
   const baselineRef = useRef(serializeJournalEntry(serverEntry));
   const fileRef = useRef<HTMLInputElement>(null);
-  const composingRef = useRef(false);
   const diariesRef = useRef(diaries);
   useEffect(() => { diariesRef.current = diaries; }, [diaries]);
 
@@ -183,15 +182,13 @@ export function JournalEditorSheet({
             <span className="mb-1.5 block text-[11px] font-medium text-[#9a8a78]">本文</span>
             <textarea
               value={entry.text}
+              // Every change goes into state, also while the IME is composing
+              // (変換中). A controlled textarea whose onChange skips setState
+              // gets its value put back by React after each input event — on
+              // iPhone that wipes the composing text, so nothing ever shows.
               onChange={(e) => {
-                if (!composingRef.current) {
-                  setEntry((prev) => ({ ...prev, text: e.target.value }));
-                }
-              }}
-              onCompositionStart={() => { composingRef.current = true; }}
-              onCompositionEnd={(e) => {
-                composingRef.current = false;
-                setEntry((prev) => ({ ...prev, text: (e.target as HTMLTextAreaElement).value }));
+                const text = e.target.value;
+                setEntry((prev) => ({ ...prev, text }));
               }}
               rows={8}
               placeholder="今日のことを書いてみましょう…"
