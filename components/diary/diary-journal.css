@@ -314,3 +314,13 @@
 .journal-mobile-pager-slide .journal-paper-lines {
   touch-action: pan-y;
 }
+
+/* Full-screen photo viewer (photo-viewer.tsx): no text selection / callout
+   menu on long press, no scroll chaining to the page behind. */
+.journal-photo-viewer {
+  overscroll-behavior: contain;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}

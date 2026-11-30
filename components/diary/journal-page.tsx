@@ -3,6 +3,7 @@
 import {
   useEffect,
   useRef,
+  useState,
 } from "react";
 import {
   formatDateShortJa,
@@ -13,6 +14,7 @@ import {
   type JournalEntry,
 } from "@/lib/gyokan/journal-entry";
 import type { AppDailyDiary } from "@/lib/gyokan/types";
+import { PhotoViewer } from "./photo-viewer";
 import "./diary-journal.css";
 
 type PageSide = "single" | "left" | "right";
@@ -157,6 +159,8 @@ function MoodLine({ entry }: { entry: JournalEntry }) {
 }
 
 function JournalPhotoStrip({ photos }: { photos: JournalEntry["photos"] }) {
+  // Tapping a photo opens it full screen (photo-viewer.tsx).
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   return (
     <div className="mt-4 flex flex-wrap gap-3 pb-2">
       {photos.map((photo, i) => (
@@ -167,14 +171,27 @@ function JournalPhotoStrip({ photos }: { photos: JournalEntry["photos"] }) {
             transform: `rotate(${photo.rotation || (i % 2 === 0 ? -3 : 4)}deg)`,
           }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={photo.dataUrl}
-            alt=""
-            className="block h-24 w-24 object-cover sm:h-28 sm:w-28"
-          />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setViewerIndex(i);
+            }}
+            className="block"
+            aria-label={photos.length > 1 ? `写真 ${i + 1} を大きく見る` : "写真を大きく見る"}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={photo.dataUrl}
+              alt=""
+              className="block h-24 w-24 object-cover sm:h-28 sm:w-28"
+            />
+          </button>
         </figure>
       ))}
+      {viewerIndex !== null && (
+        <PhotoViewer photos={photos} initialIndex={viewerIndex} onClose={() => setViewerIndex(null)} />
+      )}
     </div>
   );
 }
