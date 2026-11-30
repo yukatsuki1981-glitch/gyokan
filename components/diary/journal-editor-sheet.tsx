@@ -6,9 +6,7 @@ import { fileToJournalPhoto } from "@/lib/gyokan/image-resize";
 import {
   getDiaryEntryForDate,
   isJournalEntryEmpty,
-  MOOD_PRESETS,
   serializeJournalEntry,
-  WEATHER_OPTIONS,
   type JournalEntry,
 } from "@/lib/gyokan/journal-entry";
 import type { AppDailyDiary } from "@/lib/gyokan/types";
@@ -120,64 +118,9 @@ export function JournalEditorSheet({
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-          <div className="mb-4">
-            <span className="mb-1.5 block text-[11px] font-medium text-[#9a8a78]">天気</span>
-            <div className="flex flex-wrap gap-1.5">
-              {WEATHER_OPTIONS.map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() =>
-                    setEntry((prev) => ({
-                      ...prev,
-                      weather: prev.weather === w ? undefined : w,
-                    }))
-                  }
-                  className={`rounded-lg px-2.5 py-1.5 text-[18px] transition-all ${
-                    entry.weather === w
-                      ? "bg-white ring-2 ring-[#c4a882]"
-                      : "bg-white/50 hover:bg-white/80"
-                  }`}
-                >
-                  {w}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="mb-4">
-            <span className="mb-1.5 block text-[11px] font-medium text-[#9a8a78]">気分</span>
-            <div className="flex flex-wrap gap-1.5">
-              {MOOD_PRESETS.map((m) => {
-                const active =
-                  entry.moodEmoji === m.emoji && entry.moodLabel === m.label;
-                return (
-                  <button
-                    key={m.label}
-                    type="button"
-                    onClick={() =>
-                      setEntry((prev) =>
-                        active
-                          ? { ...prev, moodEmoji: undefined, moodLabel: undefined }
-                          : {
-                              ...prev,
-                              moodEmoji: m.emoji,
-                              moodLabel: m.label,
-                            },
-                      )
-                    }
-                    className="journal-body-text rounded-full px-2.5 py-1 text-[12px] transition-all"
-                    style={{
-                      background: active ? m.color : "rgba(255,255,255,0.5)",
-                    }}
-                  >
-                    {m.emoji} {m.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
+          {/* 天気・気分 are no longer entered here. An existing entry keeps its
+              values: they stay in `entry` (loaded from the saved diary) and are
+              saved back unchanged. */}
           <div className="mb-4">
             <span className="mb-1.5 block text-[11px] font-medium text-[#9a8a78]">本文</span>
             <textarea
