@@ -324,3 +324,7 @@
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
+.journal-photo-viewer,
+.journal-photo-viewer * {
+  touch-action: none;
+}

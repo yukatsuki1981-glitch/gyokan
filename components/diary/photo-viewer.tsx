@@ -2,7 +2,12 @@
 
 // Full-screen viewer for a diary page's photos: pinch / double-tap / wheel to
 // zoom, drag to move while zoomed, swipe left / right to change photo, swipe
-// down (not zoomed) or × / Esc to close. No library: pointer events only.
+// down (not zoomed) or × / Esc to close. No library.
+//
+// Fingers are read from touch events (iPhone Safari handles these reliably;
+// preventDefault on touchstart / touchmove keeps Safari from turning a
+// vertical drag into page scrolling, which cancels pointer events). The mouse
+// is read from pointer events. Both feed the same gestureDown / Move / End.
 //
 // Rendered into document.body (portal), so its touches never reach the diary
 // pager's own swipe handling underneath.
@@ -202,22 +207,20 @@ export function PhotoViewer({
     };
   };
 
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const gestureDown = (id: number, p: Point) => {
+    pointersRef.current.set(id, p);
     if (pointersRef.current.size === 2) {
       movedRef.current = true;
       startPinch();
     } else if (pointersRef.current.size === 1) {
       movedRef.current = false;
-      gestureRef.current = { kind: "pending", start: { x: e.clientX, y: e.clientY }, startT: { ...tRef.current } };
+      gestureRef.current = { kind: "pending", start: p, startT: { ...tRef.current } };
     }
   };
 
-  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointersRef.current.has(e.pointerId)) return;
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const gestureMove = (id: number, e: Point) => {
+    if (!pointersRef.current.has(id)) return;
+    pointersRef.current.set(id, e);
     let g = gestureRef.current;
 
     if (g.kind === "pinch" && pointersRef.current.size >= 2) {
@@ -233,8 +236,8 @@ export function PhotoViewer({
     }
 
     if (g.kind === "pending") {
-      const dx = e.clientX - g.start.x;
-      const dy = e.clientY - g.start.y;
+      const dx = e.x - g.start.x;
+      const dy = e.y - g.start.y;
       if (Math.abs(dx) < TAP_SLOP_PX && Math.abs(dy) < TAP_SLOP_PX) return;
       movedRef.current = true;
       if (scaleRef.current > 1.01) g = { kind: "pan", start: g.start, startT: g.startT };
@@ -246,27 +249,25 @@ export function PhotoViewer({
 
     if (g.kind === "pan") {
       tRef.current = clampT(
-        { x: g.startT.x + e.clientX - g.start.x, y: g.startT.y + e.clientY - g.start.y },
+        { x: g.startT.x + e.x - g.start.x, y: g.startT.y + e.y - g.start.y },
         scaleRef.current,
       );
       apply();
     } else if (g.kind === "swipe") {
-      let dx = e.clientX - g.start.x;
+      let dx = e.x - g.start.x;
       // Resist at the first / last photo.
       if ((dx > 0 && indexRef.current === 0) || (dx < 0 && indexRef.current === count - 1)) dx /= 3;
       apply({ extra: { x: dx, y: 0 } });
     } else if (g.kind === "dismiss") {
-      const dy = Math.max(0, e.clientY - g.start.y);
+      const dy = Math.max(0, e.y - g.start.y);
       apply({ extra: { x: 0, y: dy }, fade: 1 - Math.min(dy / 400, 0.6) });
     }
   };
 
-  const onPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointersRef.current.has(e.pointerId)) return;
-    const end = { x: e.clientX, y: e.clientY };
-    pointersRef.current.delete(e.pointerId);
+  const gestureEnd = (id: number, end: Point, cancelled: boolean) => {
+    if (!pointersRef.current.has(id)) return;
+    pointersRef.current.delete(id);
     const g = gestureRef.current;
-    const cancelled = e.type === "pointercancel";
 
     if (g.kind === "pinch") {
       if (pointersRef.current.size === 1) {
@@ -283,14 +284,14 @@ export function PhotoViewer({
     gestureRef.current = { kind: "none" };
 
     if (g.kind === "swipe") {
-      const dx = cancelled ? 0 : end.x - g.start.x;
+      const dx = end.x - g.start.x;
       const width = stageRef.current?.clientWidth ?? 0;
       const far = Math.abs(dx) > Math.max(SWIPE_MIN_PX, width * 0.18);
       if (!(far && go(dx < 0 ? 1 : -1))) apply({ animate: true });
       return;
     }
     if (g.kind === "dismiss") {
-      const dy = cancelled ? 0 : end.y - g.start.y;
+      const dy = end.y - g.start.y;
       if (dy > DISMISS_MIN_PX) onCloseRef.current();
       else apply({ animate: true });
       return;
@@ -308,6 +309,61 @@ export function PhotoViewer({
     } else {
       lastTapRef.current = { time: now, point: end };
     }
+  };
+
+  // Native touch listeners (non-passive) call the latest gesture functions.
+  const gestureRefs = useRef({ gestureDown, gestureMove, gestureEnd });
+  useLayoutEffect(() => {
+    gestureRefs.current = { gestureDown, gestureMove, gestureEnd };
+  });
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const point = (t: Touch): Point => ({ x: t.clientX, y: t.clientY });
+    const onStart = (e: TouchEvent) => {
+      // Keeps Safari from scrolling / bouncing the page or zooming it on a
+      // double tap; the gesture is ours from the first touch.
+      if (e.cancelable) e.preventDefault();
+      for (const t of Array.from(e.changedTouches)) gestureRefs.current.gestureDown(t.identifier, point(t));
+    };
+    const onMove = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      for (const t of Array.from(e.changedTouches)) gestureRefs.current.gestureMove(t.identifier, point(t));
+    };
+    const onEnd = (e: TouchEvent) => {
+      for (const t of Array.from(e.changedTouches)) gestureRefs.current.gestureEnd(t.identifier, point(t), false);
+    };
+    const onCancel = (e: TouchEvent) => {
+      for (const t of Array.from(e.changedTouches)) gestureRefs.current.gestureEnd(t.identifier, point(t), true);
+    };
+    stage.addEventListener("touchstart", onStart, { passive: false });
+    stage.addEventListener("touchmove", onMove, { passive: false });
+    stage.addEventListener("touchend", onEnd);
+    stage.addEventListener("touchcancel", onCancel);
+    return () => {
+      stage.removeEventListener("touchstart", onStart);
+      stage.removeEventListener("touchmove", onMove);
+      stage.removeEventListener("touchend", onEnd);
+      stage.removeEventListener("touchcancel", onCancel);
+    };
+  }, []);
+
+  // Mouse only (fingers come through the touch listeners above). Mouse ids
+  // are kept apart from touch identifiers.
+  const MOUSE_ID = -1;
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse" || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    gestureDown(MOUSE_ID, { x: e.clientX, y: e.clientY });
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse") return;
+    gestureMove(MOUSE_ID, { x: e.clientX, y: e.clientY });
+  };
+  const onPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse") return;
+    gestureEnd(MOUSE_ID, { x: e.clientX, y: e.clientY }, e.type === "pointercancel");
   };
 
   if (!photo || typeof document === "undefined") return null;
@@ -368,7 +424,7 @@ export function PhotoViewer({
           alt={count > 1 ? `写真 ${index + 1} / ${count}` : "写真"}
           draggable={false}
           className="absolute inset-0 m-auto h-full w-full object-contain"
-          style={{ transformOrigin: "center center", willChange: "transform" }}
+          style={{ transformOrigin: "center center", willChange: "transform", pointerEvents: "none" }}
           onLoad={() => resetZoom(false)}
         />
       </div>
