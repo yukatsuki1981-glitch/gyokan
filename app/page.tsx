@@ -4,7 +4,9 @@ import {
   ALL_PROJECTS_LABEL,
   DEFAULT_PROJECT_ACCENT,
   DEFAULT_PROJECT_NAMES,
+  PRIVATE_PROJECT_NAME,
 } from "@/lib/gyokan/constants";
+import type { ProjectDeleteMode } from "@/lib/gyokan/repository";
 import {
   memoDraftId,
   readDraft,
@@ -3142,6 +3144,124 @@ function ProjectDetailSection({
         />
       </DetailOverlay>
     </section>
+  );
+}
+
+type ProjectDeleteSummary = {
+  taskCount: number;
+  doneTaskCount: number;
+  caseCount: number;
+  memoCount: number;
+};
+
+/** Bottom of a project's page: kept apart from everything else. */
+function ProjectDeleteFooter({
+  project,
+  onRequestDelete,
+  className = "",
+}: {
+  project: string;
+  onRequestDelete: () => void;
+  className?: string;
+}) {
+  const { projectLabel } = useDisplaySettings();
+  return (
+    <div className={`mt-10 border-t border-black/[0.06] pt-6 pb-4 text-center ${className}`}>
+      {project === PRIVATE_PROJECT_NAME ? (
+        <p className="text-[12px] leading-relaxed text-gray-400">
+          「{PRIVATE_PROJECT_NAME}」は、プライベートのタスクを分けるのに使っているため、削除できません。
+        </p>
+      ) : (
+        <button
+          type="button"
+          onClick={onRequestDelete}
+          className="rounded-lg px-4 py-2 text-[13px] font-medium text-red-500 transition-colors hover:bg-red-50 hover:text-red-600"
+        >
+          {projectLabel}を削除
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ProjectDeleteSheet({
+  open,
+  project,
+  summary,
+  busy,
+  error,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  project: string;
+  summary: ProjectDeleteSummary;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onConfirm: (mode: ProjectDeleteMode) => void;
+}) {
+  const { projectLabel, caseLabel } = useDisplaySettings();
+  const { taskCount, doneTaskCount, caseCount, memoCount } = summary;
+  const alsoDeleted = [
+    caseCount > 0 ? `${caseLabel} ${caseCount}件` : null,
+    memoCount > 0 ? `メモ ${memoCount}件` : null,
+  ].filter(Boolean);
+  const redButton =
+    "w-full rounded-xl bg-red-500 py-2.5 text-[13px] font-semibold text-white hover:bg-red-600 disabled:opacity-50";
+  const plainButton =
+    "w-full rounded-xl border border-black/[0.08] py-2.5 text-[13px] font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50";
+
+  return (
+    <DetailOverlay open={open} onClose={busy ? () => {} : onClose} title={`${projectLabel}の削除`}>
+      <div className="space-y-2 text-[13px] leading-relaxed text-gray-600">
+        <p>
+          「<span className="font-semibold text-gray-900">{project}</span>」を削除します。
+        </p>
+        {taskCount > 0 ? (
+          <p>
+            この{projectLabel}のタスクは <span className="font-semibold text-gray-900">{taskCount}件</span> あります
+            (完了したタスク {doneTaskCount}件を含みます)。
+          </p>
+        ) : (
+          <p>この{projectLabel}のタスクはありません。</p>
+        )}
+        {alsoDeleted.length > 0 && (
+          <p>{alsoDeleted.join("と")}も、いっしょに消えます。</p>
+        )}
+        <p className="font-semibold text-red-600">削除すると、元に戻せません。</p>
+      </div>
+
+      {error && (
+        <p role="alert" className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-[12px] leading-relaxed text-red-700">
+          {error}
+        </p>
+      )}
+
+      <div className="mt-4 flex flex-col gap-2">
+        {taskCount > 0 ? (
+          <>
+            <button type="button" disabled={busy} onClick={() => onConfirm("keepTasks")} className={redButton}>
+              {projectLabel}だけ削除(タスクは残す)
+            </button>
+            <p className="-mt-1 px-1 text-[11px] leading-relaxed text-gray-400">
+              タスクは消えずに、{projectLabel}なしのタスクとして残ります。
+            </p>
+            <button type="button" disabled={busy} onClick={() => onConfirm("deleteTasks")} className={redButton}>
+              {projectLabel}とタスクをすべて削除
+            </button>
+          </>
+        ) : (
+          <button type="button" disabled={busy} onClick={() => onConfirm("deleteTasks")} className={redButton}>
+            削除する
+          </button>
+        )}
+        <button type="button" disabled={busy} onClick={onClose} className={plainButton}>
+          キャンセル
+        </button>
+        {busy && <p className="text-center text-[12px] text-gray-400">削除しています…</p>}
+      </div>
+    </DetailOverlay>
   );
 }
 
@@ -7408,6 +7528,7 @@ export default function Home() {
     setProjectColor,
     addProject,
     replaceProjects,
+    deleteProject,
     saveViewDate,
     signOut,
     reload,
@@ -7956,6 +8077,65 @@ export default function Home() {
     [deleteCase],
   );
 
+  // ─── Project deletion ───
+  const [projectDeleteTarget, setProjectDeleteTarget] = useState<string | null>(null);
+  const [projectDeleteBusy, setProjectDeleteBusy] = useState(false);
+  const [projectDeleteError, setProjectDeleteError] = useState<string | null>(null);
+
+  const openProjectDelete = useCallback(() => {
+    if (activeProject === ALL_PROJECTS_LABEL || activeProject === PRIVATE_PROJECT_NAME) return;
+    setProjectDeleteError(null);
+    setProjectDeleteTarget(activeProject);
+  }, [activeProject]);
+
+  const closeProjectDelete = useCallback(() => {
+    setProjectDeleteTarget(null);
+    setProjectDeleteError(null);
+  }, []);
+
+  // Same membership the views use (taskBelongsToProject): the task's own
+  // project, or the project of the case it is linked to.
+  const projectDeleteSummary = useMemo(() => {
+    const name = projectDeleteTarget;
+    if (!name) return { taskCount: 0, doneTaskCount: 0, caseCount: 0, memoCount: 0 };
+    const projectTasks = tasks.filter(
+      (t) => t.project === name || (!!t.caseId && caseById[t.caseId]?.project === name),
+    );
+    return {
+      taskCount: projectTasks.length,
+      doneTaskCount: projectTasks.filter((t) => t.done).length,
+      caseCount: cases.filter((c) => c.project === name).length,
+      memoCount: memos.filter((m) => m.project === name).length,
+    };
+  }, [projectDeleteTarget, tasks, cases, memos, caseById]);
+
+  const confirmProjectDelete = useCallback(
+    async (mode: ProjectDeleteMode) => {
+      const name = projectDeleteTarget;
+      if (!name || projectDeleteBusy) return;
+      setProjectDeleteBusy(true);
+      setProjectDeleteError(null);
+      const result = await deleteProject(name, mode);
+      setProjectDeleteBusy(false);
+      if (!result.ok) {
+        setProjectDeleteError(
+          result.partial
+            ? `途中で失敗したため、一部だけ削除された可能性があります。いまの状態を読み込み直しました。画面を確かめて、必要ならもう一度お試しください。(${result.message})`
+            : `${projectLabel}は削除されませんでした。通信の状態を確かめて、もう一度お試しください。(${result.message})`,
+        );
+        return;
+      }
+      setProjectDeleteTarget(null);
+      setViewingCaseId(null);
+      setSelectedCase(null);
+      setSelectedTask(null);
+      // Back to the project list: phones show it on the projects tab, PC in the left menu.
+      setActiveProject(ALL_PROJECTS_LABEL);
+      if (!isWideScreen) setMobileTab("projects");
+    },
+    [projectDeleteTarget, projectDeleteBusy, deleteProject, projectLabel, isWideScreen],
+  );
+
   const mobileTabs = useMemo(() => {
     const tabs: {
       id: MobileTab;
@@ -8246,6 +8426,14 @@ export default function Home() {
                   onDragEnd={handleCaseDragEnd}
                 />
               </section>
+            )}
+
+            {showProjects && !isAllProjects && !(showCases && viewingCase) && (
+              <ProjectDeleteFooter
+                project={activeProject}
+                onRequestDelete={openProjectDelete}
+                className="order-4"
+              />
             )}
     </div>
   );
@@ -8541,6 +8729,7 @@ export default function Home() {
                         renderPrivateTodayAndOverdue={renderPrivateTodayAndOverdue}
                         onAddTask={openTaskModalForView}
                       />
+                      <ProjectDeleteFooter project={activeProject} onRequestDelete={openProjectDelete} />
                     </>
                   )}
                 </>
@@ -8627,6 +8816,15 @@ export default function Home() {
         onClose={() => setProjectModalOpen(false)}
         onSubmit={handleAddProject}
         existingNames={projectNames}
+      />
+      <ProjectDeleteSheet
+        open={projectDeleteTarget !== null}
+        project={projectDeleteTarget ?? ""}
+        summary={projectDeleteSummary}
+        busy={projectDeleteBusy}
+        error={projectDeleteError}
+        onClose={closeProjectDelete}
+        onConfirm={confirmProjectDelete}
       />
       <AddCaseModal
         open={caseModalOpen}
