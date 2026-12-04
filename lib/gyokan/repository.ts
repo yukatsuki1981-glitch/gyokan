@@ -457,6 +457,106 @@ export async function deleteCaseDb(supabase: SupabaseClient, id: string) {
   if (error) throw error;
 }
 
+export type ProjectDeleteMode = "keepTasks" | "deleteTasks";
+
+/** Thrown by deleteProjectDb. `partial`: some rows were already changed. */
+export class ProjectDeleteError extends Error {
+  partial: boolean;
+  constructor(message: string, partial: boolean) {
+    super(message);
+    this.name = "ProjectDeleteError";
+    this.partial = partial;
+  }
+}
+
+/**
+ * Deletes a project with its cases (案件) and project memos, and either keeps
+ * its tasks (unlinked: no project, no case) or deletes them.
+ *
+ * Every step is explicit rather than left to the foreign keys
+ * (tasks.project_id / tasks.case_id: on delete set null, cases /
+ * project_memos: on delete cascade in schema.sql), so the result is the same
+ * even on an older database whose constraints differ. Tasks go first: if
+ * that step fails, nothing has been changed. Rows are matched by every
+ * project row with this name (older data could hold duplicates).
+ */
+export async function deleteProjectDb(
+  supabase: SupabaseClient,
+  userId: string,
+  projectName: string,
+  mode: ProjectDeleteMode,
+) {
+  let changed = false;
+  const fail = (step: string, error: { message?: string }): never => {
+    throw new ProjectDeleteError(`${step}(${error.message ?? "不明なエラー"})`, changed);
+  };
+
+  const projectRes = await supabase
+    .from("projects")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("name", projectName);
+  if (projectRes.error) fail("読み込みに失敗しました", projectRes.error);
+  const projectIds = ((projectRes.data as { id: string }[] | null) ?? []).map((r) => r.id);
+  if (projectIds.length === 0) {
+    throw new ProjectDeleteError("見つかりませんでした(すでに削除されている可能性があります)", false);
+  }
+
+  const caseRes = await supabase
+    .from("cases")
+    .select("id")
+    .eq("user_id", userId)
+    .in("project_id", projectIds);
+  if (caseRes.error) fail("読み込みに失敗しました", caseRes.error);
+  const caseIds = ((caseRes.data as { id: string }[] | null) ?? []).map((r) => r.id);
+
+  // Tasks: by project, then by case (a task linked to one of these cases).
+  const taskFilters: { column: "project_id" | "case_id"; ids: string[] }[] = [
+    { column: "project_id", ids: projectIds },
+    { column: "case_id", ids: caseIds },
+  ];
+  for (const { column, ids } of taskFilters) {
+    if (ids.length === 0) continue;
+    const { error } =
+      mode === "deleteTasks"
+        ? await supabase.from("tasks").delete().eq("user_id", userId).in(column, ids)
+        : await supabase
+            .from("tasks")
+            .update({ project_id: null, case_id: null })
+            .eq("user_id", userId)
+            .in(column, ids);
+    if (error) fail(mode === "deleteTasks" ? "タスクの削除に失敗しました" : "タスクを残す処理に失敗しました", error);
+    changed = true;
+  }
+
+  const memoRes = await supabase
+    .from("project_memos")
+    .delete()
+    .eq("user_id", userId)
+    .in("project_id", projectIds);
+  if (memoRes.error && !isMissingTableError(memoRes.error)) {
+    fail("メモの削除に失敗しました", memoRes.error);
+  }
+  if (!memoRes.error) changed = true;
+
+  if (caseIds.length > 0) {
+    const { error } = await supabase.from("cases").delete().eq("user_id", userId).in("id", caseIds);
+    if (error) fail("中の項目の削除に失敗しました", error);
+    changed = true;
+  }
+
+  const deleted = await supabase
+    .from("projects")
+    .delete()
+    .eq("user_id", userId)
+    .in("id", projectIds)
+    .select("id");
+  if (deleted.error) fail("削除に失敗しました", deleted.error);
+  if (((deleted.data as unknown[] | null) ?? []).length === 0) {
+    throw new ProjectDeleteError("削除できませんでした(権限がないか、すでに削除されています)", changed);
+  }
+}
+
 async function upsertCaseRow(
   supabase: SupabaseClient,
   row: ReturnType<typeof mapCaseToDb>,

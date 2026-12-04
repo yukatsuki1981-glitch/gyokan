@@ -28,6 +28,9 @@ import {
   deleteDailyMemoDb,
   deleteTaskDb,
   deleteCaseDb,
+  deleteProjectDb,
+  ProjectDeleteError,
+  type ProjectDeleteMode,
   fetchGyokanData,
   projectsToColorMap,
   saveLastViewDate,
@@ -651,6 +654,56 @@ export function useGyokanData() {
     });
   }, [persistProjects, syncMaps]);
 
+  /**
+   * Deletes a project with its cases and memos; its tasks are kept without a
+   * project ("keepTasks") or deleted ("deleteTasks"). The screen changes only
+   * after the server has done it. On failure nothing on screen is removed,
+   * and if the server had already changed part of it the data is reloaded
+   * so the screen shows what is really stored.
+   */
+  const deleteProject = useCallback(async (
+    name: string,
+    mode: ProjectDeleteMode,
+  ): Promise<{ ok: true } | { ok: false; message: string; partial: boolean }> => {
+    const uid = userIdRef.current;
+    if (!uid) return { ok: false, message: "ログインの確認ができませんでした", partial: false };
+    try {
+      await deleteProjectDb(getSupabase(), uid, name, mode);
+    } catch (err) {
+      console.error("Failed to delete project", err);
+      const partial = err instanceof ProjectDeleteError ? err.partial : false;
+      if (partial) void loadData(uid, { silent: true });
+      return { ok: false, message: formatLoadError(err), partial };
+    }
+
+    const caseIds = new Set(casesRef.current.filter((c) => c.project === name).map((c) => c.id));
+    const belongs = (t: AppTask) => t.project === name || (!!t.caseId && caseIds.has(t.caseId));
+    for (const id of caseIds) clearDraft("case", id);
+
+    setProjects((prev) => {
+      const next = prev.filter((p) => p.name !== name);
+      syncMaps(next);
+      return next;
+    });
+    setCases((prev) => {
+      const next = prev.filter((c) => c.project !== name);
+      casesRef.current = next;
+      return next;
+    });
+    setMemos((prev) => {
+      for (const m of prev) if (m.project === name) clearDraft("memo", m.id);
+      return prev.filter((m) => m.project !== name);
+    });
+    setTasks((prev) => {
+      // A leftover draft could put a deleted case back on a kept task.
+      for (const t of prev) if (belongs(t)) clearDraft("task", t.id);
+      return mode === "deleteTasks"
+        ? prev.filter((t) => !belongs(t))
+        : prev.map((t) => (belongs(t) ? { ...t, project: "", caseId: undefined } : t));
+    });
+    return { ok: true };
+  }, [getSupabase, loadData, syncMaps]);
+
   const addTask = useCallback(
     (data: {
       title: string;
@@ -1046,6 +1099,7 @@ export function useGyokanData() {
     setProjectColor,
     addProject,
     replaceProjects,
+    deleteProject,
     saveViewDate,
     signInWithGoogle,
     signOut,
