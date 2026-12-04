@@ -3154,8 +3154,13 @@ type ProjectDeleteSummary = {
   memoCount: number;
 };
 
-/** Bottom of a project's page: kept apart from everything else. */
-function ProjectDeleteFooter({
+/**
+ * Right end of the header's project-color row. Not shown for the private
+ * project (it sorts private tasks; see task-case.ts). At least 44×44px to
+ * tap on phones; on very narrow screens the label shortens to 「削除」, the
+ * accessible name stays the full one.
+ */
+function ProjectDeleteHeaderButton({
   project,
   onRequestDelete,
   className = "",
@@ -3165,22 +3170,19 @@ function ProjectDeleteFooter({
   className?: string;
 }) {
   const { projectLabel } = useDisplaySettings();
+  if (project === PRIVATE_PROJECT_NAME) return null;
+  const label = `${projectLabel}を削除`;
   return (
-    <div className={`mt-10 border-t border-black/[0.06] pt-6 pb-4 text-center ${className}`}>
-      {project === PRIVATE_PROJECT_NAME ? (
-        <p className="text-[12px] leading-relaxed text-gray-400">
-          「{PRIVATE_PROJECT_NAME}」は、プライベートのタスクを分けるのに使っているため、削除できません。
-        </p>
-      ) : (
-        <button
-          type="button"
-          onClick={onRequestDelete}
-          className="rounded-lg px-4 py-2 text-[13px] font-medium text-red-500 transition-colors hover:bg-red-50 hover:text-red-600"
-        >
-          {projectLabel}を削除
-        </button>
-      )}
-    </div>
+    <button
+      type="button"
+      onClick={onRequestDelete}
+      aria-label={label}
+      title={label}
+      className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg px-3 text-[12px] font-medium text-red-500 transition-colors hover:bg-red-50 hover:text-red-600 sm:text-[13px] lg:min-h-9 ${className}`}
+    >
+      <span aria-hidden className="max-[359px]:hidden">{label}</span>
+      <span aria-hidden className="hidden max-[359px]:inline">削除</span>
+    </button>
   );
 }
 
@@ -8088,6 +8090,16 @@ export default function Home() {
     setProjectDeleteTarget(activeProject);
   }, [activeProject]);
 
+  // Only where the project's own page is on screen (tasks mode, a project
+  // chosen, not a case's page, not the phones' settings page).
+  const showProjectDelete =
+    appMode === "tasks" &&
+    showProjects &&
+    !isAllProjects &&
+    activeProject !== PRIVATE_PROJECT_NAME &&
+    !(showCases && viewingCase) &&
+    !(mobileTab === "more" && !isWideScreen);
+
   const closeProjectDelete = useCallback(() => {
     setProjectDeleteTarget(null);
     setProjectDeleteError(null);
@@ -8427,14 +8439,6 @@ export default function Home() {
                 />
               </section>
             )}
-
-            {showProjects && !isAllProjects && !(showCases && viewingCase) && (
-              <ProjectDeleteFooter
-                project={activeProject}
-                onRequestDelete={openProjectDelete}
-                className="order-4"
-              />
-            )}
     </div>
   );
 
@@ -8608,10 +8612,25 @@ export default function Home() {
                 )}
                 <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
                   <span className="shrink-0 text-[14px] font-medium text-gray-900">{viewDateLabel}</span>
-                  {!isAllProjects && menuShowsProjects && <ProjectColorHeaderLink project={activeProject} />}
                 </div>
                 <RefreshButton className="shrink-0" onRefresh={handleRefresh} />
               </div>
+              {/* Phones: the project's color and delete get a row of their
+                  own — beside the date they don't fit a 375px screen. The
+                  delete button keeps to the right end, well away from the
+                  color swatch, and moves down a line when it doesn't fit. */}
+              {!isAllProjects && menuShowsProjects && (
+                <div className="mb-2 flex flex-wrap items-center gap-x-6 lg:hidden">
+                  <ProjectColorHeaderLink project={activeProject} />
+                  {showProjectDelete && (
+                    <ProjectDeleteHeaderButton
+                      project={activeProject}
+                      onRequestDelete={openProjectDelete}
+                      className="-mr-2 ml-auto"
+                    />
+                  )}
+                </div>
+              )}
 
               <div className="hidden flex-wrap items-center gap-3 lg:flex">
                 <div className="flex items-center gap-1">
@@ -8640,7 +8659,12 @@ export default function Home() {
                 </div>
                 <span className="text-[15px] font-semibold text-gray-900">{viewDateLabel}</span>
                 {!isAllProjects && menuShowsProjects && <ProjectColorHeaderLink project={activeProject} />}
-                <RefreshButton iconClassName="h-4 w-4" className="ml-auto rounded-lg p-1.5" onRefresh={handleRefresh} />
+                <div className="ml-auto flex items-center gap-4">
+                  <RefreshButton iconClassName="h-4 w-4" className="rounded-lg p-1.5" onRefresh={handleRefresh} />
+                  {showProjectDelete && (
+                    <ProjectDeleteHeaderButton project={activeProject} onRequestDelete={openProjectDelete} />
+                  )}
+                </div>
               </div>
             </header>
           </div>
@@ -8729,7 +8753,6 @@ export default function Home() {
                         renderPrivateTodayAndOverdue={renderPrivateTodayAndOverdue}
                         onAddTask={openTaskModalForView}
                       />
-                      <ProjectDeleteFooter project={activeProject} onRequestDelete={openProjectDelete} />
                     </>
                   )}
                 </>
