@@ -1,39 +1,22 @@
 import type { Metadata, Viewport } from "next";
-import {
-  Geist,
-  Noto_Sans_JP,
-  Noto_Serif_JP,
-  Shippori_Mincho_B1,
-} from "next/font/google";
 import { PRODUCTION_SITE_URL } from "@/lib/site-url";
 import { DEFAULT_THEME_ID, GYOKAN_THEMES, GYOKAN_THEME_STORAGE_KEY } from "@/lib/gyokan/themes";
+// Fonts are bundled with the app (@fontsource), never fetched from Google
+// Fonts — at build time or at run time. Same faces, weights and
+// font-display (swap) as the former next/font/google setup; the CSS
+// variables and fallbacks are in ./fonts.css.
+import "@fontsource-variable/geist/wght.css";
+import "@fontsource/noto-sans-jp/400.css";
+import "@fontsource/noto-sans-jp/500.css";
+import "@fontsource/noto-sans-jp/700.css";
+import "@fontsource/noto-serif-jp/400.css";
+import "@fontsource/noto-serif-jp/600.css";
+import "@fontsource/noto-serif-jp/700.css";
+import "@fontsource/shippori-mincho-b1/400.css";
+import "@fontsource/shippori-mincho-b1/600.css";
+import "@fontsource/shippori-mincho-b1/700.css";
+import "./fonts.css";
 import "./globals.css";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const notoSansJP = Noto_Sans_JP({
-  variable: "--font-noto-sans-jp",
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
-  preload: false,
-});
-
-const notoSerifJP = Noto_Serif_JP({
-  variable: "--font-noto-serif-jp",
-  subsets: ["latin"],
-  weight: ["400", "600", "700"],
-  preload: false,
-});
-
-const shipporiMincho = Shippori_Mincho_B1({
-  variable: "--font-shippori-mincho",
-  subsets: ["latin"],
-  weight: ["400", "600", "700"],
-  preload: false,
-});
 
 // Zen Maru Gothic (marine/sakura themes only) and Klee One (diary route only)
 // are intentionally not loaded here — see components/zen-maru-gothic-loader.tsx
@@ -45,10 +28,10 @@ const shipporiMincho = Shippori_Mincho_B1({
 // unused, so Geist Mono and DM Mono were downloaded — and preloaded — for
 // nothing.
 const fontVariables = [
-  geistSans.variable,
-  notoSansJP.variable,
-  notoSerifJP.variable,
-  shipporiMincho.variable,
+  "gyokan-fontvar-geist-sans",
+  "gyokan-fontvar-noto-sans-jp",
+  "gyokan-fontvar-noto-serif-jp",
+  "gyokan-fontvar-shippori-mincho",
 ].join(" ");
 
 export const metadata: Metadata = {

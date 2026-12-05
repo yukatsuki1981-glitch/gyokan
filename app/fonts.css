@@ -1,0 +1,93 @@
+/*
+ * Fonts are served from the app itself (@fontsource packages), not fetched
+ * from Google Fonts. The font files and their @font-face rules (one per
+ * unicode-range slice, font-display: swap) come from the packages' CSS,
+ * imported where each font is used:
+ *   app/layout.tsx                    Geist, Noto Sans JP, Noto Serif JP, Shippori Mincho B1
+ *   app/diary/layout.tsx, memo/layout Klee One
+ *   components/zen-maru-gothic-loader Zen Maru Gothic (marine / sakura themes)
+ *
+ * This file keeps what next/font/google used to generate: the CSS variable
+ * classes (same variable names) and the metric-adjusted Arial fallbacks
+ * shown until a font has loaded (same numbers as next/font produced).
+ * Declaring @font-face downloads nothing until text actually uses it.
+ */
+
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial");
+  ascent-override: 95.94%;
+  descent-override: 28.16%;
+  line-gap-override: 0%;
+  size-adjust: 104.76%;
+}
+
+@font-face {
+  font-family: "Noto Sans JP Fallback";
+  src: local("Arial");
+  ascent-override: 110.73%;
+  descent-override: 27.49%;
+  line-gap-override: 0%;
+  size-adjust: 104.76%;
+}
+
+@font-face {
+  font-family: "Noto Serif JP Fallback";
+  src: local("Arial");
+  ascent-override: 95.04%;
+  descent-override: 23.62%;
+  line-gap-override: 0%;
+  size-adjust: 121.11%;
+}
+
+@font-face {
+  font-family: "Shippori Mincho B1 Fallback";
+  src: local("Arial");
+  ascent-override: 98.59%;
+  descent-override: 24.48%;
+  line-gap-override: 0%;
+  size-adjust: 117.66%;
+}
+
+@font-face {
+  font-family: "Klee One Fallback";
+  src: local("Arial");
+  ascent-override: 107.51%;
+  descent-override: 26.69%;
+  line-gap-override: 0%;
+  size-adjust: 107.9%;
+}
+
+@font-face {
+  font-family: "Zen Maru Gothic Fallback";
+  src: local("Arial");
+  ascent-override: 117%;
+  descent-override: 29.05%;
+  line-gap-override: 0%;
+  size-adjust: 99.15%;
+}
+
+/* @fontsource-variable/geist names its family "Geist Variable". */
+.gyokan-fontvar-geist-sans {
+  --font-geist-sans: "Geist Variable", "Geist Fallback";
+}
+
+.gyokan-fontvar-noto-sans-jp {
+  --font-noto-sans-jp: "Noto Sans JP", "Noto Sans JP Fallback";
+}
+
+.gyokan-fontvar-noto-serif-jp {
+  --font-noto-serif-jp: "Noto Serif JP", "Noto Serif JP Fallback";
+}
+
+.gyokan-fontvar-shippori-mincho {
+  --font-shippori-mincho: "Shippori Mincho B1", "Shippori Mincho B1 Fallback";
+}
+
+.gyokan-fontvar-klee-one {
+  --font-klee-one: "Klee One", "Klee One Fallback";
+}
+
+.gyokan-fontvar-zen-maru-gothic {
+  --font-zen-maru-gothic: "Zen Maru Gothic", "Zen Maru Gothic Fallback";
+}

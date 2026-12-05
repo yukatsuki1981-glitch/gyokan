@@ -1,13 +1,9 @@
 import type { ReactNode } from "react";
-import { Klee_One } from "next/font/google";
-
-const kleeOne = Klee_One({
-  variable: "--font-klee-one",
-  subsets: ["latin"],
-  weight: ["400", "600"],
-  preload: false,
-});
+// Klee One, bundled with the app (@fontsource); --font-klee-one comes from
+// the gyokan-fontvar-klee-one class in app/fonts.css.
+import "@fontsource/klee-one/400.css";
+import "@fontsource/klee-one/600.css";
 
 export default function DiaryLayout({ children }: { children: ReactNode }) {
-  return <div className={kleeOne.variable}>{children}</div>;
+  return <div className="gyokan-fontvar-klee-one">{children}</div>;
 }
